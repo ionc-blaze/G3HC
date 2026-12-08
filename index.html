@@ -219,15 +219,16 @@
   DEMO_GAMES.forEach(function (x) { if (x.name === 'Giant Jenga' || x.name === 'Cornhole') { x.stock = 1; } });
 
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var NEXT_DAY = 'next';
   var DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   var STEP_LABELS = { package: 'Package', games: 'Games', date: 'Date', details: 'Details', review: 'Review' };
 
-  // Arrival times, every half hour from 6am to 7pm.
+  // Arrival times, every half hour from 6am to 8pm.
   var TIME_OPTIONS = (function () {
     var out = [];
-    for (var h = 6; h <= 19; h++) {
+    for (var h = 6; h <= 20; h++) {
       [0, 30].forEach(function (m) {
-        if (h === 19 && m === 30) { return; }
+        if (h === 20 && m === 30) { return; }
         var hh = h > 12 ? h - 12 : h;
         out.push({ value: (h < 10 ? '0' : '') + h + ':' + (m ? '30' : '00'), label: hh + ':' + (m ? '30' : '00') + (h >= 12 ? ' pm' : ' am') });
       });
@@ -272,6 +273,10 @@
     date: '',
     time: '',
     pickup: '',
+    bankHolidays: [],
+    nextDayFee: 30,
+    bankHolidayFee: 30,
+    minGamesOutside: 6,
     slots: [],
     pickupSlots: [],
     minHire: 60,
@@ -343,15 +348,18 @@
   // Pick-up times that are far enough after the chosen set-up time.
   function pickupChoices() {
     var a = toMins(state.time);
-    return pickupValues().filter(function (v) { return a === null || toMins(v) - a >= state.minHire; });
+    return pickupValues().filter(function (v) { return a === null || toMins(v) - a >= state.minHire; }).concat([NEXT_DAY]);
   }
+  // Next day collection is held on the calendar until 8pm that evening, like the server does.
+  function pickupMins(v) { return v === NEXT_DAY ? 20 * 60 : toMins(v); }
+  function isBankHoliday(iso) { return state.bankHolidays.indexOf(iso) !== -1; }
   // The stretch we hold is the buffer before set-up until pick-up. True when it overlaps another booking that day.
   // With no pick-up chosen yet, only the hour before set-up is tested.
   function windowClash(date, arrival, pickup) {
     var list = state.bookedWindows[date];
     var a = toMins(arrival);
     if (!list || a === null) { return false; }
-    var p = (pickup ? toMins(pickup) : a) + state.allowanceMinutes;
+    var p = (pickup ? pickupMins(pickup) : a) + state.allowanceMinutes;
     var from = a - state.bufferMinutes;
     return list.some(function (w) { return from < w[1] && w[0] < p; });
   }
@@ -366,7 +374,7 @@
   function itemFree(name) {
     var stock = stockOf(name);
     if (stock === null) { return true; }
-    var a = toMins(state.time), p = toMins(state.pickup);
+    var a = toMins(state.time), p = pickupMins(state.pickup);
     if (a === null || p === null) { return stock > 0; }
     var from = a - state.bufferMinutes, to = p + state.allowanceMinutes;
     var pts = [];
@@ -414,6 +422,7 @@
     return name + (found && found.price ? ' (' + found.price + ')' : '');
   }
   function timeLabel(v) {
+    if (v === NEXT_DAY) { return 'Next day, by 12pm (+£' + state.nextDayFee + ')'; }
     var found = TIME_OPTIONS.concat(PICKUP_OPTIONS).filter(function (t) { return t.value === v; })[0];
     return found ? found.label : v;
   }
@@ -472,6 +481,10 @@
         state.busyThreshold = data.busyThreshold || 4;
         state.slots = Array.isArray(data.slots) ? data.slots : [];
         state.pickupSlots = Array.isArray(data.pickupSlots) ? data.pickupSlots : [];
+        state.bankHolidays = Array.isArray(data.bankHolidays) ? data.bankHolidays : [];
+        if (typeof data.nextDayFee === 'number') { state.nextDayFee = data.nextDayFee; }
+        if (typeof data.bankHolidayFee === 'number') { state.bankHolidayFee = data.bankHolidayFee; }
+        if (typeof data.minGamesOutside === 'number') { state.minGamesOutside = data.minGamesOutside; }
         state.minHire = data.minHireMinutes || 60;
         state.bookedWindows = data.bookedWindows || {};
         state.blocked = {};
@@ -602,7 +615,7 @@
     return el('div', { class: 'stack' },
       el('div', null,
         heading('Choose a package'),
-        el('p', { class: 'lede' }, 'Prices are for one day’s hire. Delivery is £' + state.deliveryCfg.base + ' within the M25, a little more beyond it. We will confirm the full total with you.')
+        el('p', { class: 'lede' }, 'Prices are for one day’s hire and delivery is not included. Delivery is from £' + state.deliveryCfg.base + ' in the London area and includes same day delivery and collection. Next day collection (by 12pm) is an extra £30, and bookings on a bank holiday carry an extra £30. Bookings outside London need a package of at least 6 games. We will confirm your full total with you.')
       ),
       el('div', { class: 'pkgs' }, state.packages.map(function (p) {
         return el('button', {
@@ -793,9 +806,11 @@
           })
         )
       ),
+      state.date && chosenStatus !== 'closed' && isBankHoliday(state.date) && state.bankHolidayFee > 0 && el('div', { class: 'note' },
+        longDate(state.date) + ' is a bank holiday, so there is an extra £' + state.bankHolidayFee + ' charge on delivery.'),
       state.date && state.time && chosenStatus !== 'closed' && el('div', { class: 'field' },
         el('label', { for: 'f-pickup' }, 'Pick-up time'),
-        el('span', { class: 'hint', id: 'f-pickup-hint' }, 'The time you would like us to collect the games, up to 8pm. It needs to be at least an hour after set-up. We allow an hour for collecting.'),
+        el('span', { class: 'hint', id: 'f-pickup-hint' }, 'The time you would like us to collect the games, up to 8pm the same day, at least an hour after set-up. We allow an hour for collecting. If you would rather we collect the next morning by 12pm, choose next day collection (an extra £' + state.nextDayFee + '). For set-ups after 7pm this is the only option.'),
         el('select', { id: 'f-pickup', name: 'pickup', 'aria-describedby': 'f-pickup-hint', onchange: function (e) { state.pickup = e.target.value; render(true); } },
           el('option', { value: '', selected: !state.pickup }, 'Choose a time'),
           pickupChoices().map(function (v) {
@@ -989,7 +1004,7 @@
     return el('div', { class: 'stack' },
       heading(!enquiry ? 'Request received' : why === 'time' ? 'Thanks, we will check those times' : why === 'stock' ? 'Thanks, we will check availability' : 'Thanks, we will check that date'),
       el('p', { class: 'lede' }, !enquiry
-        ? 'We have noted ' + longDate(state.date) + ', set-up by ' + timeLabel(state.time) + ' and pick-up at ' + timeLabel(state.pickup) + ', and will confirm by email shortly.'
+        ? 'We have noted ' + longDate(state.date) + ', set-up by ' + timeLabel(state.time) + ' and ' + (state.pickup === NEXT_DAY ? 'next day collection by 12pm' : 'pick-up at ' + timeLabel(state.pickup)) + ', and will confirm by email shortly.'
         : why === 'time'
         ? 'Those times overlap another booking, so we will check they work and come back to you by email.'
         : why === 'stock'
