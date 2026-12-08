@@ -222,12 +222,12 @@
   var DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   var STEP_LABELS = { package: 'Package', games: 'Games', date: 'Date', details: 'Details', review: 'Review' };
 
-  // Arrival times, every half hour from 6am to 6pm.
+  // Arrival times, every half hour from 6am to 7pm.
   var TIME_OPTIONS = (function () {
     var out = [];
-    for (var h = 6; h <= 18; h++) {
+    for (var h = 6; h <= 19; h++) {
       [0, 30].forEach(function (m) {
-        if (h === 18 && m === 30) { return; }
+        if (h === 19 && m === 30) { return; }
         var hh = h > 12 ? h - 12 : h;
         out.push({ value: (h < 10 ? '0' : '') + h + ':' + (m ? '30' : '00'), label: hh + ':' + (m ? '30' : '00') + (h >= 12 ? ' pm' : ' am') });
       });
